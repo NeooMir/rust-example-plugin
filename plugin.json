@@ -1,9 +1,19 @@
 {
   "id": "rust-example",
   "name": "Rust Native Plugin",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "NeoMir Team",
-  "description": "Пример нативного Rust-плагина для Pole с Adwaita UI и полным IPC API (Робот, консоль, датчики).",
+  "description": "Native Rust plugin for Pole with GTK4/Libadwaita UI, full IPC API (Robot, Turtle, console), and custom keybindings.",
   "enabled": false,
-  "entry": "rust-example-plugin"
+  "entry": "rust-example-plugin",
+  "keybindings": [
+    {
+      "id": "rust_snippet_loop",
+      "title": "Rust Plugin: Paint Row",
+      "shortcut": "Ctrl+Shift+R",
+      "snippet": "нц пока справа свободно\n  закрасить\n  вправо\nкц\nзакрасить\n$CURSOR",
+      "python_snippet": "while robot.free_right():\n    robot.paint()\n    robot.right()\nrobot.paint()\n$CURSOR",
+      "emit_event": true
+    }
+  ]
 }

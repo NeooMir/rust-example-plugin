@@ -1,5 +1,5 @@
 use adw::prelude::*;
-use pole_plugin_api::{PoleClient, RobotState};
+use pole_plugin_api::{PluginKeybindingRequest, PoleClient, RobotState};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -7,6 +7,7 @@ struct PluginUi {
     client: PoleClient,
     row_coords: adw::ActionRow,
     row_cell: adw::ActionRow,
+    row_kb_event: adw::ActionRow,
     title_widget: adw::WindowTitle,
     entry_msg: adw::EntryRow,
 }
@@ -24,12 +25,52 @@ impl PluginUi {
             Ok(state) => {
                 let status_text = format!("X: {} | Y: {}", state.x, state.y);
                 let crash_info = if state.crashed { " (Robot crashed!)" } else { "" };
-                self.title_widget.set_subtitle(&format!("Connected to Pole IDE | {}{}", status_text, crash_info));
-                self.row_coords.set_subtitle(&format!("Column {}, Row {}", state.x, state.y));
-                self.row_cell.set_subtitle(if state.is_painted { "Painted" } else { "Clean" });
+                self.title_widget
+                    .set_subtitle(&format!("Connected to Pole IDE | {}{}", status_text, crash_info));
+                self.row_coords
+                    .set_subtitle(&format!("Column {}, Row {}", state.x, state.y));
+                self.row_cell
+                    .set_subtitle(if state.is_painted { "Painted" } else { "Clean" });
             }
             Err(e) => {
                 self.title_widget.set_subtitle(&format!("Error: {}", e));
+            }
+        }
+    }
+
+    fn poll_keybindings(&self) {
+        if !self.client.is_connected() {
+            return;
+        }
+        if let Ok(events) = self.client.poll_keybinding_events(Some("rust-example")) {
+            for ev in events {
+                self.row_kb_event
+                    .set_subtitle(&format!("Triggered '{}' ({})", ev.id, ev.shortcut));
+                let _ = self.client.console_print(&format!(
+                    "[RustPlugin] Keybinding '{}' triggered ({})\n",
+                    ev.id, ev.shortcut
+                ));
+            }
+        }
+    }
+
+    fn register_dynamic_keybinding(&self) {
+        let req = PluginKeybindingRequest::new("rust_dynamic_square", "Ctrl+Shift+E")
+            .with_plugin_id("rust-example")
+            .with_title("Rust Plugin: Square Template")
+            .with_snippet("нц 4 раз\n  вперед 50\n  вправо 90\nкц\n$CURSOR")
+            .with_python_snippet("for _ in range(4):\n    forward(50)\n    turn_right(90)\n$CURSOR")
+            .with_emit_event(true);
+
+        match self.client.register_keybinding(&req) {
+            Ok(resp) => {
+                let sc = resp.shortcut.unwrap_or_else(|| "Ctrl + Shift + E".to_string());
+                self.row_kb_event
+                    .set_subtitle(&format!("Registered shortcut: {}", sc));
+            }
+            Err(e) => {
+                self.row_kb_event
+                    .set_subtitle(&format!("Registration failed: {}", e));
             }
         }
     }
@@ -43,19 +84,19 @@ impl PluginUi {
             _ => return,
         };
 
-        if let Ok(_) = res {
+        if res.is_ok() {
             self.update_state();
         }
     }
 
     fn paint_cell(&self) {
-        if let Ok(_) = self.client.robot_paint() {
+        if self.client.robot_paint().is_ok() {
             self.update_state();
         }
     }
 
     fn reset_robot(&self) {
-        if let Ok(_) = self.client.robot_reset() {
+        if self.client.robot_reset().is_ok() {
             self.update_state();
         }
     }
@@ -84,7 +125,7 @@ fn build_ui(app: &adw::Application) {
         .application(app)
         .title("Pole Rust Native Plugin")
         .default_width(520)
-        .default_height(580)
+        .default_height(640)
         .build();
 
     let client = match PoleClient::new() {
@@ -165,7 +206,22 @@ fn build_ui(app: &adw::Application) {
     row_dpad.add_suffix(&dpad_box);
     group_ctrl.add(&row_dpad);
 
-    // Group 3: Console
+    // Group 3: Plugin Keybindings (IPC)
+    let group_kb = adw::PreferencesGroup::new();
+    group_kb.set_title("Plugin Keybindings (IPC)");
+    group_kb.set_description(Some("Register custom IDE shortcuts via pole-plugin-api and listen for events"));
+    pref_page.add(&group_kb);
+
+    let row_kb_event = adw::ActionRow::new();
+    row_kb_event.set_title("Last Triggered Shortcut");
+    row_kb_event.set_subtitle("Waiting for Ctrl+Shift+R or dynamic shortcut...");
+
+    let btn_reg_kb = gtk::Button::with_label("Register Ctrl+Shift+E");
+    btn_reg_kb.set_valign(gtk::Align::Center);
+    row_kb_event.add_suffix(&btn_reg_kb);
+    group_kb.add(&row_kb_event);
+
+    // Group 4: Console
     let group_console = adw::PreferencesGroup::new();
     group_console.set_title("Pole Console Bridge");
     group_console.set_description(Some("Log messages directly to the main Pole output console"));
@@ -185,6 +241,7 @@ fn build_ui(app: &adw::Application) {
         client,
         row_coords,
         row_cell,
+        row_kb_event,
         title_widget,
         entry_msg: row_msg,
     });
@@ -219,14 +276,19 @@ fn build_ui(app: &adw::Application) {
     }
     {
         let ui_clone = ui.clone();
+        btn_reg_kb.connect_clicked(move |_| ui_clone.register_dynamic_keybinding());
+    }
+    {
+        let ui_clone = ui.clone();
         btn_send_msg.connect_clicked(move |_| ui_clone.send_console_msg());
     }
 
-    // Auto update on timer
+    // Poll Robot state & keybinding events periodically
     {
         let ui_clone = ui.clone();
-        glib::timeout_add_local(Duration::from_millis(1000), move || {
+        glib::timeout_add_local(Duration::from_millis(350), move || {
             ui_clone.update_state();
+            ui_clone.poll_keybindings();
             glib::ControlFlow::Continue
         });
     }
